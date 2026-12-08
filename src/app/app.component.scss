@@ -228,6 +228,50 @@
   font-size: var(--font-size-sm);
 }
 
+// Key badge on each row of the position panel, matching the digit to press.
+.position-key {
+  flex-shrink: 0;
+  min-width: 22px;
+  padding: 1px var(--space-xs);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: center;
+}
+
+// Warns that landing on this row pins or unpins the moved tabs.
+.pin-change {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+
+  mat-icon {
+    font-size: 14px;
+    width: 14px;
+    height: 14px;
+  }
+}
+
+.result-item.selected {
+  .position-key {
+    background-color: transparent;
+    border-color: rgba(255, 255, 255, 0.6);
+    color: inherit;
+  }
+
+  .pin-change {
+    color: rgba(255, 255, 255, 0.85);
+  }
+}
+
 .attribution {
   padding: var(--space-md) var(--space-lg);
   border-top: 1px solid var(--color-border);

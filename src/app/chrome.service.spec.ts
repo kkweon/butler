@@ -264,306 +264,125 @@ describe('ChromeService', () => {
       })
     })
 
-    describe('moveSelectedTabsToFirst', () => {
+    describe('moveTabsToPosition', () => {
+      /** Window tabs with ids 1..count; the first `pinned` are pinned. */
+      const makeTabs = (count: number, pinned = 0) =>
+        Array.from(
+          { length: count },
+          (_, i) =>
+            ({
+              id: i + 1,
+              index: i,
+              pinned: i < pinned,
+              windowId: 1,
+            }) as chrome.tabs.Tab,
+        )
+
+      let calls: string[]
+
       beforeEach(() => {
-        mockChrome.tabs.query = jasmine.createSpy('query')
-        mockChrome.tabs.move = jasmine.createSpy('move')
-        spyOn(service, 'getHighlightedTabs')
+        calls = []
         spyOn(service, 'tabsQuery')
-        spyOn(service, 'tabsMove').and.returnValue(Promise.resolve({} as any))
+        spyOn(service, 'tabsMove').and.callFake(async (ids, props) => {
+          calls.push(`move ${ids.join(',')} @${props.index}`)
+          return []
+        })
+        spyOn(service, 'toggleTabPin').and.callFake(async (id, pinned) => {
+          calls.push(`${pinned ? 'pin' : 'unpin'} ${id}`)
+          return {} as chrome.tabs.Tab
+        })
       })
 
-      it('should move unpinned active tab to first position among unpinned tabs', async () => {
-        const activeTab = { id: 4, index: 3, pinned: false, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false },
-          { id: 4, index: 3, pinned: false }, // active tab
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
+      async function moveTo(
+        windowTabs: chrome.tabs.Tab[],
+        selectedIds: number[],
+        position: number,
+      ): Promise<void> {
         ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
+          Promise.resolve(windowTabs),
         )
+        await service.moveTabsToPosition(
+          windowTabs.filter((tab) => selectedIds.includes(tab.id)),
+          position,
+        )
+      }
 
-        await service.moveSelectedTabsToFirst()
+      it('should query the window of the moved tabs', async () => {
+        await moveTo(makeTabs(4), [4], 2)
 
-        expect(service.tabsMove).toHaveBeenCalledWith([4], { index: 2 }) // First unpinned position
+        expect(service.tabsQuery).toHaveBeenCalledWith({ windowId: 1 })
       })
 
-      it('should move pinned active tab to first position among pinned tabs', async () => {
-        const activeTab = { id: 2, index: 1, pinned: true, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true }, // active tab
-          { id: 3, index: 2, pinned: false },
-          { id: 4, index: 3, pinned: false },
-        ]
+      it('should move a tab to the absolute slot', async () => {
+        await moveTo(makeTabs(5), [5], 2)
 
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
+        expect(calls).toEqual(['move 5 @1'])
+      })
+
+      it('should treat 9 as the last tab', async () => {
+        await moveTo(makeTabs(12), [2], 9)
+
+        expect(calls).toEqual(['move 2 @11'])
+      })
+
+      it('should pin an unpinned tab moved into the pinned block', async () => {
+        await moveTo(makeTabs(5, 2), [4], 1)
+
+        expect(calls).toEqual(['pin 4', 'move 4 @0'])
+      })
+
+      it('should unpin a pinned tab moved past the pinned block', async () => {
+        await moveTo(makeTabs(5, 2), [1], 9)
+
+        expect(calls).toEqual(['unpin 1', 'move 1 @4'])
+      })
+
+      it('should keep the pinned state on the boundary slot', async () => {
+        // Two pinned tabs; #3 is the first unpinned slot.
+        await moveTo(makeTabs(5, 2), [5], 3)
+        expect(calls).toEqual(['move 5 @2'])
+
+        calls = []
+        // Three pinned tabs; moving one of them to #3 is the end of the block.
+        await moveTo(makeTabs(5, 3), [1], 3)
+        expect(calls).toEqual(['move 1 @2'])
+      })
+
+      it('should place a multi-selection as one block in order', async () => {
+        await moveTo(makeTabs(6), [5, 6], 2)
+
+        expect(calls).toEqual(['move 5,6 @1'])
+      })
+
+      it('should move a mixed selection on the boundary in two parts', async () => {
+        // Tabs 1-2 pinned; selecting pinned 2 and unpinned 3, moving to #2.
+        await moveTo(makeTabs(5, 2), [2, 3], 2)
+
+        expect(calls).toEqual(['move 2 @1', 'move 3 @2'])
+      })
+
+      it('should pin a whole mixed selection that lands inside the block', async () => {
+        // Tabs 1-3 pinned; selecting pinned 3 and unpinned 4, moving to #1.
+        await moveTo(makeTabs(5, 3), [3, 4], 1)
+
+        expect(calls).toEqual(['pin 4', 'move 3,4 @0'])
+      })
+
+      it('should reject when there is no tab to move', async () => {
+        await expectAsync(service.moveTabsToPosition([], 1)).toBeRejected()
+      })
+
+      it('should reject when the tabs have left their window', async () => {
         ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
+          Promise.resolve(makeTabs(3)),
         )
 
-        await service.moveSelectedTabsToFirst()
-
-        expect(service.tabsMove).toHaveBeenCalledWith([2], { index: 0 }) // First pinned position
-      })
-
-      it('should move every multi-selected tab as one block', async () => {
-        const selectedTabs = [
-          { id: 4, index: 3, pinned: false, windowId: 1 },
-          { id: 5, index: 4, pinned: false, windowId: 1 },
-        ]
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false },
-          { id: 4, index: 3, pinned: false }, // selected
-          { id: 5, index: 4, pinned: false }, // selected
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve(selectedTabs),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToFirst()
-
-        // Both selected tabs land right after the pinned block, in order
-        expect(service.tabsMove).toHaveBeenCalledWith([4, 5], { index: 2 })
-        expect(service.tabsMove).toHaveBeenCalledTimes(1)
-      })
-
-      it('should move pinned and unpinned selected tabs into their own regions', async () => {
-        const selectedTabs = [
-          { id: 2, index: 1, pinned: true, windowId: 1 },
-          { id: 3, index: 2, pinned: false, windowId: 1 },
-        ]
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true }, // selected
-          { id: 3, index: 2, pinned: false }, // selected, already first unpinned
-          { id: 4, index: 3, pinned: false },
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve(selectedTabs),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToFirst()
-
-        expect(service.tabsMove).toHaveBeenCalledWith([2], { index: 0 })
-        // The unpinned selection is already at the first unpinned position
-        expect(service.tabsMove).toHaveBeenCalledTimes(1)
-      })
-
-      it('should not move tab if already at first position', async () => {
-        const activeTab = { id: 1, index: 0, pinned: true, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true }, // active tab already at first
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false },
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToFirst()
-
-        expect(service.tabsMove).not.toHaveBeenCalled()
-      })
-
-      it('should not move unpinned tab if already at first unpinned position', async () => {
-        const activeTab = { id: 3, index: 2, pinned: false, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false }, // active tab already at first unpinned
-          { id: 4, index: 3, pinned: false },
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToFirst()
-
-        expect(service.tabsMove).not.toHaveBeenCalled()
-      })
-
-      it('should throw error when no active tab found', async () => {
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([]),
-        )
-
-        spyOn(console, 'error') // Suppress console error output
-
-        await expectAsync(service.moveSelectedTabsToFirst()).toBeRejectedWith(
-          new Error('No active tab found'),
-        )
-      })
-
-      it('should throw error when active tab has no ID', async () => {
-        const activeTab = { index: 0, pinned: true, windowId: 1 } // no id
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
-
-        spyOn(console, 'error') // Suppress console error output
-
-        await expectAsync(service.moveSelectedTabsToFirst()).toBeRejectedWith(
-          new Error('No active tab found'),
-        )
-      })
-    })
-
-    describe('moveSelectedTabsToLast', () => {
-      beforeEach(() => {
-        mockChrome.tabs.query = jasmine.createSpy('query')
-        mockChrome.tabs.move = jasmine.createSpy('move')
-        spyOn(service, 'getHighlightedTabs')
-        spyOn(service, 'tabsQuery')
-        spyOn(service, 'tabsMove').and.returnValue(Promise.resolve({} as any))
-      })
-
-      it('should move unpinned active tab to last position among all tabs', async () => {
-        const activeTab = { id: 3, index: 2, pinned: false, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false }, // active tab
-          { id: 4, index: 3, pinned: false },
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToLast()
-
-        expect(service.tabsMove).toHaveBeenCalledWith([3], { index: 3 }) // Last position overall
-      })
-
-      it('should move pinned active tab to last position among pinned tabs', async () => {
-        const activeTab = { id: 1, index: 0, pinned: true, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true }, // active tab
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false },
-          { id: 4, index: 3, pinned: false },
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToLast()
-
-        expect(service.tabsMove).toHaveBeenCalledWith([1], { index: 1 }) // Last pinned position
-      })
-
-      it('should move every multi-selected tab as one block', async () => {
-        const selectedTabs = [
-          { id: 3, index: 2, pinned: false, windowId: 1 },
-          { id: 4, index: 3, pinned: false, windowId: 1 },
-        ]
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false }, // selected
-          { id: 4, index: 3, pinned: false }, // selected
-          { id: 5, index: 4, pinned: false },
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve(selectedTabs),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToLast()
-
-        // Both selected tabs land at the end of the window, in order
-        expect(service.tabsMove).toHaveBeenCalledWith([3, 4], { index: 3 })
-        expect(service.tabsMove).toHaveBeenCalledTimes(1)
-      })
-
-      it('should not move tab if already at last position', async () => {
-        const activeTab = { id: 4, index: 3, pinned: false, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true },
-          { id: 2, index: 1, pinned: true },
-          { id: 3, index: 2, pinned: false },
-          { id: 4, index: 3, pinned: false }, // active tab already at last
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToLast()
-
-        expect(service.tabsMove).not.toHaveBeenCalled()
-      })
-
-      it('should handle single pinned tab correctly', async () => {
-        const activeTab = { id: 1, index: 0, pinned: true, windowId: 1 }
-        const allTabs = [
-          { id: 1, index: 0, pinned: true }, // only pinned tab
-          { id: 2, index: 1, pinned: false },
-          { id: 3, index: 2, pinned: false },
-        ]
-
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([activeTab]),
-        )
-        ;(service.tabsQuery as jasmine.Spy).and.returnValue(
-          Promise.resolve(allTabs),
-        )
-
-        await service.moveSelectedTabsToLast()
-
-        expect(service.tabsMove).not.toHaveBeenCalled() // Already at last pinned position
-      })
-
-      it('should throw error when no active tab found', async () => {
-        ;(service.getHighlightedTabs as jasmine.Spy).and.returnValue(
-          Promise.resolve([]),
-        )
-
-        spyOn(console, 'error') // Suppress console error output
-
-        await expectAsync(service.moveSelectedTabsToLast()).toBeRejectedWith(
-          new Error('No active tab found'),
-        )
+        await expectAsync(
+          service.moveTabsToPosition(
+            [{ id: 99, index: 0, windowId: 1 } as chrome.tabs.Tab],
+            1,
+          ),
+        ).toBeRejected()
       })
     })
 

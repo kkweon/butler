@@ -14,6 +14,10 @@ Butler is a Chrome extension that provides a unified search interface for managi
   - Close other tabs (excluding pinned tabs)
   - Close tabs to the right
   - Open extension settings
+- **Move Tab to Position**: "Move current tab to position…" opens a picker
+  where keys 1–9 match Chrome's Ctrl/Cmd+1–9 (9 is the last tab). The tab lands
+  exactly where that shortcut goes, and is pinned or unpinned when the slot
+  requires it
 - **Multi-Select Aware**: Tab actions operate on every tab you selected in Chrome
   (Ctrl/Cmd+click or Shift+click), not just the active one
 - **Configurable Options**: Customize search data sources (tabs, history, bookmarks)

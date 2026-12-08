@@ -29,8 +29,16 @@ import {
   CombinedResults,
   MoveTarget,
   PaletteMode,
+  PositionTarget,
 } from './models'
-import { filterUniqueValues, hostnameOf, isBrowserAction } from './utils'
+import {
+  availableTabPositions,
+  filterUniqueValues,
+  hostnameOf,
+  isBrowserAction,
+  LAST_TAB_POSITION,
+  planTabPositionMove,
+} from './utils'
 import { createFuseInstance } from './fuse-utils'
 import Tab = chrome.tabs.Tab
 import HistoryItem = chrome.history.HistoryItem
@@ -92,6 +100,20 @@ export class AppComponent implements OnInit {
   moveTargets$: Observable<MoveTarget[]>
   moveError: string | null = null
 
+  // --- "Move tabs to position" sub-panel -----------------------------------
+  // Same lifetime reasoning as the window picker above. The rows are built once
+  // on entry; the panel has at most nine of them, so there is nothing to filter.
+  positionTargets: PositionTarget[] = []
+  /**
+   * Always empty: the input is read-only in this panel, and a separate control
+   * keeps it from showing the search query, which digits would otherwise edit.
+   */
+  readonly positionSearchInput = new UntypedFormControl('')
+  private positionSelectedIndexSubject = new BehaviorSubject<number>(0)
+  positionSelectedIndex$ = this.positionSelectedIndexSubject.asObservable()
+  positionError: string | null = null
+  readonly lastTabPosition = LAST_TAB_POSITION
+
   constructor(
     private chromeService: ChromeService,
     private chromeSharedOptionsService: ChromeSharedOptionsService,
@@ -114,9 +136,22 @@ export class AppComponent implements OnInit {
     return this.paletteMode.kind === 'move'
   }
 
+  get isPositionMode(): boolean {
+    return this.paletteMode.kind === 'position'
+  }
+
+  /** The tabs either sub-panel is acting on, or null in search mode. */
   get movingTabs(): Tab[] | null {
     const mode = this.paletteMode
-    return mode.kind === 'move' ? mode.tabs : null
+    return mode.kind === 'search' ? null : mode.tabs
+  }
+
+  get positionSelectedIndex(): number {
+    return this.positionSelectedIndexSubject.value
+  }
+
+  set positionSelectedIndex(value: number) {
+    this.positionSelectedIndexSubject.next(value)
   }
 
   /**
@@ -126,6 +161,9 @@ export class AppComponent implements OnInit {
    * the previous query and selection for free.
    */
   get activeSearchControl(): UntypedFormControl {
+    if (this.isPositionMode) {
+      return this.positionSearchInput
+    }
     return this.isMoveMode ? this.moveSearchInput : this.searchInput
   }
 
@@ -249,7 +287,10 @@ export class AppComponent implements OnInit {
             return browserActions // Return all actions if input is empty
           }
           // If input is not empty, then search
-          return createFuseInstance<BrowserAction>(browserActions, ['name'])
+          return createFuseInstance<BrowserAction>(browserActions, [
+            'name',
+            'keywords',
+          ])
             .search(searchInputText)
             .map((value) => value.item)
         } catch (error) {
@@ -483,6 +524,53 @@ export class AppComponent implements OnInit {
     return [...newWindow, ...matches]
   }
 
+  /**
+   * Builds the rows of the position sub-panel from the window as it is now.
+   * Each row shows the tab currently in that slot, so the user sees what the
+   * moved tabs will land next to.
+   */
+  private buildPositionTargets(
+    windowTabs: Tab[],
+    movingTabs: Tab[],
+  ): PositionTarget[] {
+    const ordered = [...windowTabs].sort((a, b) => a.index - b.index)
+    const movingIds = movingTabs.map((tab) => tab.id)
+    const movingIdSet = new Set(movingIds)
+    const movingInWindow = ordered.filter((tab) => movingIdSet.has(tab.id))
+    if (movingInWindow.length === 0) {
+      return []
+    }
+
+    return availableTabPositions(ordered.length, movingInWindow.length).map(
+      (position) => {
+        const slotTab =
+          position === LAST_TAB_POSITION
+            ? ordered[ordered.length - 1]
+            : ordered[position - 1]
+        const plan = planTabPositionMove(ordered, movingIds, position)
+        return {
+          position,
+          tabTitle:
+            slotTab?.title?.trim() || hostnameOf(slotTab?.url) || 'Untitled',
+          faviconUrl: slotTab?.favIconUrl ?? '',
+          isMovingTab: movingIdSet.has(slotTab?.id),
+          pinChange:
+            0 < (plan?.pinIds.length ?? 0)
+              ? 'pin'
+              : 0 < (plan?.unpinIds.length ?? 0)
+                ? 'unpin'
+                : null,
+        }
+      },
+    )
+  }
+
+  getPositionActiveDescendantId(): string | null {
+    return this.positionTargets.length === 0
+      ? null
+      : `position-target-${this.positionSelectedIndex}`
+  }
+
   getMoveActiveDescendantId(targets: MoveTarget[]): string | null {
     return targets.length === 0 ? null : `move-target-${this.moveSelectedIndex}`
   }
@@ -540,6 +628,10 @@ export class AppComponent implements OnInit {
     // which steps back to the search results instead of closing the popup.
     if (this.isMoveMode) {
       this.onMoveModeKeyDown(event)
+      return
+    }
+    if (this.isPositionMode) {
+      this.onPositionModeKeyDown(event)
       return
     }
 
@@ -698,6 +790,131 @@ export class AppComponent implements OnInit {
     }, 0)
   }
 
+  private onPositionModeKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      this.exitPositionMode()
+      return
+    }
+
+    const targets = this.positionTargets
+    if (targets.length === 0) {
+      return
+    }
+
+    // Digits mirror Ctrl/Cmd+1..9, so the panel picks with the same key the
+    // user will later press to jump there. Modified digits are left alone.
+    if (
+      /^[1-9]$/.test(event.key) &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault()
+      const position = Number(event.key)
+      const index = targets.findIndex((target) => target.position === position)
+      if (0 <= index) {
+        this.positionSelectedIndex = index
+        void this.commitPosition(targets[index])
+      }
+      return
+    }
+
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        this.navigatePositionTargets('down')
+        break
+      case 'Tab':
+        event.preventDefault()
+        this.navigatePositionTargets(event.shiftKey ? 'up' : 'down')
+        break
+      case 'ArrowUp':
+        event.preventDefault()
+        this.navigatePositionTargets('up')
+        break
+      case 'Enter': {
+        const target = targets[this.positionSelectedIndex]
+        if (target) {
+          event.preventDefault()
+          void this.commitPosition(target)
+        }
+        break
+      }
+    }
+  }
+
+  private navigatePositionTargets(direction: 'up' | 'down'): void {
+    const total = this.positionTargets.length
+    if (total === 0) {
+      return
+    }
+
+    if (direction === 'down') {
+      this.positionSelectedIndex = (this.positionSelectedIndex + 1) % total
+    } else {
+      this.positionSelectedIndex =
+        this.positionSelectedIndex === 0
+          ? total - 1
+          : this.positionSelectedIndex - 1
+    }
+  }
+
+  /** Opens the position picker for the tabs selected in Chrome. */
+  async enterPositionMode(): Promise<void> {
+    const tabs = await this.chromeService.getHighlightedTabs()
+    if (0 === tabs.length) {
+      return
+    }
+
+    let windowTabs: Tab[] = []
+    try {
+      windowTabs = await this.chromeService.tabsQuery({
+        windowId: tabs[0].windowId,
+      })
+    } catch (error) {
+      console.error('Failed to load tabs to position:', error)
+    }
+
+    this.positionError = null
+    this.positionTargets = this.buildPositionTargets(windowTabs, tabs)
+    this.positionSelectedIndex = 0
+    this.paletteModeSubject.next({ kind: 'position', tabs })
+    this.searchInputRef?.nativeElement.focus()
+  }
+
+  /** Returns to the search results, leaving the previous query untouched. */
+  exitPositionMode(): void {
+    this.positionError = null
+    this.positionTargets = []
+    this.paletteModeSubject.next({ kind: 'search' })
+    this.searchInputRef?.nativeElement.focus()
+  }
+
+  async commitPosition(target: PositionTarget): Promise<void> {
+    const mode = this.paletteMode
+    if (mode.kind !== 'position') {
+      return
+    }
+
+    try {
+      await this.chromeService.moveTabsToPosition(mode.tabs, target.position)
+    } catch (error) {
+      console.error('Failed to move tabs to position:', error)
+      this.positionError =
+        'Could not move those tabs. They may have been closed.'
+      // Stay in the sub-panel so another position can be picked.
+      return
+    }
+
+    window.close()
+  }
+
+  handlePositionTargetClick(target: PositionTarget, index: number): void {
+    this.positionSelectedIndex = index
+    void this.commitPosition(target)
+  }
+
   /** Opens the destination picker for the tabs selected in Chrome. */
   async enterMoveMode(): Promise<void> {
     const tabs = await this.chromeService.getHighlightedTabs()
@@ -827,9 +1044,13 @@ export class AppComponent implements OnInit {
 
   async onClickItem(result: SearchResult | BrowserAction): Promise<void> {
     if (isBrowserAction(result)) {
+      // Panels open a sub-panel rather than acting, so the popup stays open.
       if (result.panel === 'move-tabs-to-window') {
-        // Opens a sub-panel rather than acting, so the popup must stay open.
         await this.enterMoveMode()
+        return
+      }
+      if (result.panel === 'move-tabs-to-position') {
+        await this.enterPositionMode()
         return
       }
       await result.action()

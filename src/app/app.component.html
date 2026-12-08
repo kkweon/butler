@@ -3,24 +3,35 @@
     <input
       class="search-input"
       type="text"
-      [placeholder]="isMoveMode ? 'Search windows...' : 'Search anything...'"
+      [placeholder]="
+        isPositionMode
+          ? 'Press 1–9 to pick a position'
+          : isMoveMode
+            ? 'Search windows...'
+            : 'Search anything...'
+      "
       [formControl]="activeSearchControl"
+      [readonly]="isPositionMode"
       autofocus
       #searchInputRef
       role="combobox"
       aria-expanded="true"
       aria-autocomplete="list"
       [attr.aria-activedescendant]="
-        isMoveMode
-          ? getMoveActiveDescendantId(moveTargets)
-          : (allResults$ | async)
-            ? getActiveDescendantId(allResults$ | async)
-            : null
+        isPositionMode
+          ? getPositionActiveDescendantId()
+          : isMoveMode
+            ? getMoveActiveDescendantId(moveTargets)
+            : (allResults$ | async)
+              ? getActiveDescendantId(allResults$ | async)
+              : null
       "
       [attr.aria-label]="
-        isMoveMode
-          ? 'Search windows to move tabs to'
-          : 'Search tabs, bookmarks, history, and actions'
+        isPositionMode
+          ? 'Pick a tab position with keys 1 to 9'
+          : isMoveMode
+            ? 'Search windows to move tabs to'
+            : 'Search tabs, bookmarks, history, and actions'
       "
     />
   </div>
@@ -83,6 +94,76 @@
             </div>
           </button>
         }
+      }
+    </div>
+  } @else if (isPositionMode) {
+    <div class="move-header" role="status" aria-live="polite">
+      <mat-icon aria-hidden="true">format_list_numbered</mat-icon>
+      <span class="move-header-text">
+        @if (movingTabs?.length === 1) {
+          Move &ldquo;{{ movingTabs[0].title }}&rdquo; to position&hellip;
+        } @else {
+          Move {{ movingTabs?.length }} tabs to position&hellip;
+        }
+      </span>
+      <span class="move-header-hint">Same as Ctrl+1–9 · Esc to go back</span>
+    </div>
+    @if (positionError) {
+      <div class="move-error" role="alert">{{ positionError }}</div>
+    }
+    <div class="results-container" role="listbox" aria-label="Tab positions">
+      @if (positionTargets.length === 0) {
+        <div class="empty-state">No position to move these tabs to.</div>
+      }
+      @for (target of positionTargets; track target.position; let i = $index) {
+        <button
+          class="result-item"
+          [class.selected]="positionSelectedIndex === i"
+          [id]="'position-target-' + i"
+          role="option"
+          [attr.aria-selected]="positionSelectedIndex === i"
+          (click)="handlePositionTargetClick(target, i)"
+        >
+          <kbd class="position-key" aria-hidden="true">{{
+            target.position
+          }}</kbd>
+          <div class="result-icon">
+            @if (target.faviconUrl) {
+              <img
+                class="favicon"
+                [src]="target.faviconUrl"
+                [alt]="'Favicon for ' + target.tabTitle"
+              />
+            } @else {
+              <mat-icon aria-hidden="true">tab</mat-icon>
+            }
+          </div>
+          <div class="result-content">
+            <div class="result-title">{{ target.tabTitle }}</div>
+            <div class="result-subtitle">
+              #{{ target.position }}
+              @if (target.position === 1) {
+                · First
+              }
+              @if (target.position === lastTabPosition) {
+                · Last
+              }
+              @if (target.isMovingTab) {
+                · {{ movingTabs?.length === 1 ? 'current' : 'selected' }}
+              }
+            </div>
+          </div>
+          @if (target.pinChange) {
+            <span class="pin-change">
+              <mat-icon aria-hidden="true">{{
+                target.pinChange === 'pin'
+                  ? 'push_pin'
+                  : 'remove_circle_outline'
+              }}</mat-icon>
+              {{ target.pinChange }}
+            </span>
+          }
+        </button>
       }
     </div>
   } @else if (searchInput.value?.length > 0) {

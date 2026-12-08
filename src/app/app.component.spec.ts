@@ -65,8 +65,7 @@ describe('AppComponent', () => {
       'getHighlightedTabs',
       'copyToClipboard',
       'bookmarksSearch',
-      'moveSelectedTabsToFirst',
-      'moveSelectedTabsToLast',
+      'moveTabsToPosition',
       'toggleTabPin',
       'setTabsPinned',
       'getAllWindowsWithTabs',
@@ -101,6 +100,7 @@ describe('AppComponent', () => {
     chromeServiceSpy.getAllWindowsWithTabs.and.returnValue(Promise.resolve([]))
     chromeServiceSpy.moveTabsToWindow.and.returnValue(Promise.resolve())
     chromeServiceSpy.moveTabsToNewWindow.and.returnValue(Promise.resolve(5))
+    chromeServiceSpy.moveTabsToPosition.and.returnValue(Promise.resolve())
 
     // Create real browser actions service instance to get actual actions
     const realBrowserActionsService = new BrowserActionsService(
@@ -634,60 +634,6 @@ describe('AppComponent', () => {
       expect(mockChromeService.copyToClipboard).not.toHaveBeenCalled()
     })
 
-    it('should execute "Move current tab to first" action correctly', async () => {
-      mockChromeService.moveSelectedTabsToFirst.and.returnValue(
-        Promise.resolve(),
-      )
-
-      // Mock browser actions to include the move to first action
-      const mockActions = [
-        {
-          name: 'Move current tab to first',
-          action: jasmine.createSpy('moveToFirst').and.callFake(async () => {
-            await mockChromeService.moveSelectedTabsToFirst()
-          }),
-        },
-      ]
-      mockBrowserActionsService.getBrowserActions.and.returnValue(
-        Promise.resolve(mockActions),
-      )
-
-      await component.ngOnInit()
-
-      const moveToFirstAction = mockActions[0]
-      await component.onClickItem(moveToFirstAction)
-
-      expect(moveToFirstAction.action).toHaveBeenCalled()
-      expect(mockChromeService.moveSelectedTabsToFirst).toHaveBeenCalled()
-    })
-
-    it('should execute "Move current tab to last" action correctly', async () => {
-      mockChromeService.moveSelectedTabsToLast.and.returnValue(
-        Promise.resolve(),
-      )
-
-      // Mock browser actions to include the move to last action
-      const mockActions = [
-        {
-          name: 'Move current tab to last',
-          action: jasmine.createSpy('moveToLast').and.callFake(async () => {
-            await mockChromeService.moveSelectedTabsToLast()
-          }),
-        },
-      ]
-      mockBrowserActionsService.getBrowserActions.and.returnValue(
-        Promise.resolve(mockActions),
-      )
-
-      await component.ngOnInit()
-
-      const moveToLastAction = mockActions[0]
-      await component.onClickItem(moveToLastAction)
-
-      expect(moveToLastAction.action).toHaveBeenCalled()
-      expect(mockChromeService.moveSelectedTabsToLast).toHaveBeenCalled()
-    })
-
     it('should use browser actions service for actions', () => {
       // This test just verifies that the component depends on and uses the browser actions service
       expect(component['browserActionsService']).toBeDefined()
@@ -1041,6 +987,251 @@ describe('AppComponent', () => {
 
         expect(mockChromeService.moveTabsToNewWindow).not.toHaveBeenCalled()
         expect(window.close).not.toHaveBeenCalled()
+      })
+    })
+  })
+
+  describe('Move tabs to position', () => {
+    /** A window of `count` tabs with ids 1..count, the first `pinned` pinned. */
+    const makeWindowTabs = (count: number, pinned = 0) =>
+      Array.from({ length: count }, (_, i) =>
+        createMockTab({
+          id: i + 1,
+          index: i,
+          windowId: 1,
+          pinned: i < pinned,
+          title: `Tab ${i + 1}`,
+        }),
+      )
+
+    /** Enters the position panel for `selected` (tab ids) in `windowTabs`. */
+    async function enterPositionMode(
+      windowTabs: chrome.tabs.Tab[],
+      selected: number[],
+    ): Promise<void> {
+      mockChromeService.getHighlightedTabs.and.returnValue(
+        Promise.resolve(windowTabs.filter((tab) => selected.includes(tab.id))),
+      )
+      mockChromeService.tabsQuery.and.returnValue(Promise.resolve(windowTabs))
+      await component.enterPositionMode()
+      await fixture.whenStable()
+    }
+
+    const press = (key: string, init: KeyboardEventInit = {}) =>
+      component.onKeyDown(new KeyboardEvent('keydown', { key, ...init }))
+
+    beforeEach(() => {
+      spyOn(window, 'close')
+    })
+
+    describe('entering and leaving', () => {
+      it('should open the panel when the panel action is selected', async () => {
+        const windowTabs = makeWindowTabs(3)
+        mockChromeService.getHighlightedTabs.and.returnValue(
+          Promise.resolve([windowTabs[0]]),
+        )
+        mockChromeService.tabsQuery.and.returnValue(Promise.resolve(windowTabs))
+        const actions = await mockBrowserActionsService.getBrowserActions()
+        const panelAction = actions.find(
+          (action) => action.panel === 'move-tabs-to-position',
+        )
+        expect(panelAction).toBeDefined()
+
+        await component.onClickItem(panelAction)
+
+        expect(component.isPositionMode).toBe(true)
+        expect(window.close).not.toHaveBeenCalled()
+      })
+
+      it('should not enter without any highlighted tab', async () => {
+        await enterPositionMode(makeWindowTabs(3), [])
+
+        expect(component.isPositionMode).toBe(false)
+      })
+
+      it('should go back to search on Escape, keeping the query', async () => {
+        component.searchInput.setValue('pos')
+        await enterPositionMode(makeWindowTabs(3), [1])
+
+        press('Escape')
+
+        expect(component.isPositionMode).toBe(false)
+        expect(component.activeSearchControl).toBe(component.searchInput)
+        expect(component.searchInput.value).toBe('pos')
+        expect(window.close).not.toHaveBeenCalled()
+      })
+
+      it('should bind the search box to an empty control', async () => {
+        component.searchInput.setValue('pos')
+        await enterPositionMode(makeWindowTabs(3), [1])
+
+        expect(component.activeSearchControl).toBe(
+          component.positionSearchInput,
+        )
+        expect(component.positionSearchInput.value).toBe('')
+      })
+    })
+
+    describe('rows', () => {
+      it('should offer #1..#8 and #9 (last) in a large window', async () => {
+        await enterPositionMode(makeWindowTabs(12), [5])
+
+        expect(component.positionTargets.map((t) => t.position)).toEqual([
+          1, 2, 3, 4, 5, 6, 7, 8, 9,
+        ])
+        // #9 shows the last tab, not the ninth.
+        expect(component.positionTargets[8].tabTitle).toBe('Tab 12')
+      })
+
+      it('should only offer slots that exist, plus last', async () => {
+        await enterPositionMode(makeWindowTabs(5), [2])
+
+        expect(component.positionTargets.map((t) => t.position)).toEqual([
+          1, 2, 3, 4, 9,
+        ])
+      })
+
+      it('should show the tab in each slot and mark the moving one', async () => {
+        await enterPositionMode(makeWindowTabs(5), [2])
+
+        const second = component.positionTargets[1]
+        expect(second.tabTitle).toBe('Tab 2')
+        expect(second.isMovingTab).toBe(true)
+        expect(component.positionTargets[0].isMovingTab).toBe(false)
+      })
+
+      it('should flag the slots that pin or unpin the moved tab', async () => {
+        // Tabs 1-2 pinned; moving unpinned tab 4.
+        await enterPositionMode(makeWindowTabs(5, 2), [4])
+
+        expect(component.positionTargets.map((t) => t.pinChange)).toEqual([
+          'pin',
+          'pin',
+          null,
+          null,
+          null,
+        ])
+      })
+
+      it('should flag unpinning a pinned tab moved past the pinned block', async () => {
+        await enterPositionMode(makeWindowTabs(5, 2), [1])
+
+        expect(component.positionTargets.map((t) => t.pinChange)).toEqual([
+          null,
+          null,
+          'unpin',
+          'unpin',
+          'unpin',
+        ])
+      })
+
+      it('should expose the active descendant id', async () => {
+        await enterPositionMode(makeWindowTabs(5), [2])
+        press('ArrowDown')
+
+        expect(component.getPositionActiveDescendantId()).toBe(
+          'position-target-1',
+        )
+      })
+
+      it('should wrap around with the arrow keys', async () => {
+        await enterPositionMode(makeWindowTabs(3), [1])
+
+        press('ArrowUp')
+
+        expect(component.positionSelectedIndex).toBe(
+          component.positionTargets.length - 1,
+        )
+      })
+    })
+
+    describe('committing', () => {
+      it('should move to the slot of the pressed digit', async () => {
+        await enterPositionMode(makeWindowTabs(12), [5])
+
+        press('3')
+        await fixture.whenStable()
+
+        expect(mockChromeService.moveTabsToPosition).toHaveBeenCalledWith(
+          [jasmine.objectContaining({ id: 5 })],
+          3,
+        )
+        expect(window.close).toHaveBeenCalled()
+      })
+
+      it('should treat 9 as the last tab even in a small window', async () => {
+        await enterPositionMode(makeWindowTabs(3), [1])
+
+        press('9')
+        await fixture.whenStable()
+
+        expect(mockChromeService.moveTabsToPosition).toHaveBeenCalledWith(
+          [jasmine.objectContaining({ id: 1 })],
+          9,
+        )
+      })
+
+      it('should ignore a digit with no matching slot', async () => {
+        await enterPositionMode(makeWindowTabs(3), [1])
+
+        press('5')
+        await fixture.whenStable()
+
+        expect(mockChromeService.moveTabsToPosition).not.toHaveBeenCalled()
+        expect(component.isPositionMode).toBe(true)
+      })
+
+      it('should leave modified digits to the browser', async () => {
+        await enterPositionMode(makeWindowTabs(5), [1])
+
+        press('2', { ctrlKey: true })
+        await fixture.whenStable()
+
+        expect(mockChromeService.moveTabsToPosition).not.toHaveBeenCalled()
+      })
+
+      it('should move every selected tab as one block', async () => {
+        await enterPositionMode(makeWindowTabs(6), [4, 5])
+
+        press('Enter')
+        await fixture.whenStable()
+
+        expect(mockChromeService.moveTabsToPosition).toHaveBeenCalledWith(
+          [
+            jasmine.objectContaining({ id: 4 }),
+            jasmine.objectContaining({ id: 5 }),
+          ],
+          1,
+        )
+      })
+
+      it('should commit from a click', async () => {
+        await enterPositionMode(makeWindowTabs(5), [1])
+        const target = component.positionTargets[2]
+
+        component.handlePositionTargetClick(target, 2)
+        await fixture.whenStable()
+
+        expect(component.positionSelectedIndex).toBe(2)
+        expect(mockChromeService.moveTabsToPosition).toHaveBeenCalledWith(
+          [jasmine.objectContaining({ id: 1 })],
+          3,
+        )
+      })
+
+      it('should stay open and report when the move fails', async () => {
+        spyOn(console, 'error')
+        await enterPositionMode(makeWindowTabs(5), [1])
+        mockChromeService.moveTabsToPosition.and.returnValue(
+          Promise.reject(new Error('boom')),
+        )
+
+        press('2')
+        await fixture.whenStable()
+
+        expect(window.close).not.toHaveBeenCalled()
+        expect(component.isPositionMode).toBe(true)
+        expect(component.positionError).toBeTruthy()
       })
     })
   })
