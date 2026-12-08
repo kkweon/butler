@@ -13,6 +13,8 @@ import { ChromeService } from './chrome.service'
 import { ChromeSharedOptionsService } from './chrome-shared-options.service'
 import { BrowserActionsService } from './browser-actions.service'
 import { normalizeUrl } from './utils'
+import { BrowserAction } from './models'
+import { createFuseInstance } from './fuse-utils'
 
 /**
  * Helper function to create mock Chrome tabs with only necessary properties
@@ -334,6 +336,53 @@ describe('AppComponent', () => {
       component.selectedIndex = 0
       ;(component as any).navigateResults('up')
       expect(component.selectedIndex).toBe(4) // Should wrap to last (index 4 for 5 items)
+    })
+  })
+
+  describe('Browser action search', () => {
+    /** Names the actions stream yields once the search input reads `query`. */
+    async function searchActionNames(query: string): Promise<string[]> {
+      let latest: BrowserAction[] = []
+      const subscription = component['_initializeActionsStream']().subscribe(
+        (actions: BrowserAction[]) => (latest = actions),
+      )
+      component.searchInput.setValue(query)
+      await new Promise((resolve) => setTimeout(resolve))
+      subscription.unsubscribe()
+      return latest.map((action) => action.name)
+    }
+
+    it('ranks the "Move current tab" actions first for "move tab"', async () => {
+      const names = await searchActionNames('move tab')
+
+      expect(names.slice(0, 2)).toEqual([
+        'Move current tab to position…',
+        'Move current tab to another window',
+      ])
+    })
+
+    it('keeps every result plain fuzzy search found', async () => {
+      const actions = await mockBrowserActionsService.getBrowserActions()
+      for (const query of ['move tab', 'mvoe tab', 'clsoe tabs', 'tab']) {
+        const fuzzyNames = createFuseInstance<BrowserAction>(actions, [
+          'name',
+          'keywords',
+        ])
+          .search(query)
+          .map((result) => result.item.name)
+
+        const names = await searchActionNames(query)
+
+        expect([...names].sort())
+          .withContext(query)
+          .toEqual([...fuzzyNames].sort())
+      }
+    })
+
+    it('still tolerates typos', async () => {
+      expect(await searchActionNames('clsoe tabs to the rigth')).toContain(
+        'Close tabs to the right',
+      )
     })
   })
 
