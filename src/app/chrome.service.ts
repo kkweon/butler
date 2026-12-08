@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core'
 import { ChromeSharedOptionsService } from './chrome-shared-options.service'
+import { planTabPositionMove } from './utils'
 
 @Injectable({
   providedIn: 'root',
@@ -358,102 +359,51 @@ export class ChromeService {
   }
 
   /**
-   * Gets the multi-selected tabs that can actually be moved, i.e. the ones
-   * Chrome reported with an id and a window.
+   * Moves `tabs` so the first one lands where Chrome's Ctrl/Cmd+`position`
+   * goes, pinning or unpinning them when the slot requires it. The rest keep
+   * their relative order right after it. See `planTabPositionMove`.
+   *
+   * The window is re-read here rather than trusting `tabs`: the popup may have
+   * been open for a while, and the indexes it saw can be stale.
+   *
+   * @param tabs The tabs to move; all must belong to one window.
+   * @param position 1..8 for that slot, or `LAST_TAB_POSITION` for the last tab.
    */
-  private async getMovableSelectedTabs(): Promise<chrome.tabs.Tab[]> {
-    const selectedTabs = await this.getHighlightedTabs()
-    const movableTabs = selectedTabs.filter(
-      (tab) => tab && tab.id && tab.windowId !== undefined,
-    )
-
-    if (movableTabs.length === 0) {
-      throw new Error('No active tab found')
-    }
-
-    return movableTabs
-  }
-
-  /**
-   * Moves `tabsToMove` to consecutive positions starting at `startIndex`,
-   * preserving their relative order. Does nothing if they already sit there.
-   */
-  private async moveTabsTo(
-    tabsToMove: chrome.tabs.Tab[],
-    startIndex: number,
+  async moveTabsToPosition(
+    tabs: chrome.tabs.Tab[],
+    position: number,
   ): Promise<void> {
-    if (tabsToMove.length === 0) {
-      return
-    }
-
-    const orderedTabs = [...tabsToMove].sort((a, b) => a.index - b.index)
-    const isAlreadyInPlace = orderedTabs.every(
-      (tab, offset) => tab.index === startIndex + offset,
+    const movableTabs = tabs.filter(
+      (tab) => tab && tab.id !== undefined && tab.windowId !== undefined,
     )
-    if (isAlreadyInPlace) {
-      return
+    if (movableTabs.length === 0) {
+      throw new Error('No tab to move')
     }
 
-    await this.tabsMove(
-      orderedTabs.map((tab) => tab.id),
-      { index: startIndex },
+    const windowTabs = await this.tabsQuery({
+      windowId: movableTabs[0].windowId,
+    })
+    const plan = planTabPositionMove(
+      windowTabs,
+      movableTabs.map((tab) => tab.id),
+      position,
     )
-  }
-
-  /**
-   * Moves the multi-selected tabs to the front of their own region: selected
-   * pinned tabs go to the front of the pinned block, selected unpinned tabs go
-   * right after it.
-   */
-  async moveSelectedTabsToFirst(): Promise<void> {
-    try {
-      const selectedTabs = await this.getMovableSelectedTabs()
-      const tabs = await this.tabsQuery({ windowId: selectedTabs[0].windowId })
-      const pinnedTabsCount = tabs.filter((tab) => tab.pinned).length
-
-      // Move to first position among pinned tabs
-      await this.moveTabsTo(
-        selectedTabs.filter((tab) => tab.pinned),
-        0,
-      )
-      // Move to first position among unpinned tabs (after all pinned tabs)
-      await this.moveTabsTo(
-        selectedTabs.filter((tab) => !tab.pinned),
-        pinnedTabsCount,
-      )
-    } catch (error) {
-      console.error('Failed to move selected tabs to first position:', error)
-      throw error
+    if (!plan) {
+      throw new Error('The tabs to move are no longer in their window')
     }
-  }
 
-  /**
-   * Moves the multi-selected tabs to the end of their own region: selected
-   * pinned tabs go to the end of the pinned block, selected unpinned tabs go to
-   * the end of the window.
-   */
-  async moveSelectedTabsToLast(): Promise<void> {
-    try {
-      const selectedTabs = await this.getMovableSelectedTabs()
-      const tabs = await this.tabsQuery({ windowId: selectedTabs[0].windowId })
-      const pinnedTabsCount = tabs.filter((tab) => tab.pinned).length
+    // Flip pinned state first: Chrome repositions a tab when it is pinned or
+    // unpinned, so the moves below have to come after to have the last word.
+    await this.setTabsPinned(plan.pinIds, true)
+    await this.setTabsPinned(plan.unpinIds, false)
 
-      const selectedPinnedTabs = selectedTabs.filter((tab) => tab.pinned)
-      const selectedUnpinnedTabs = selectedTabs.filter((tab) => !tab.pinned)
-
-      // Move to last position among pinned tabs
-      await this.moveTabsTo(
-        selectedPinnedTabs,
-        pinnedTabsCount - selectedPinnedTabs.length,
-      )
-      // Move to last position among all tabs
-      await this.moveTabsTo(
-        selectedUnpinnedTabs,
-        tabs.length - selectedUnpinnedTabs.length,
-      )
-    } catch (error) {
-      console.error('Failed to move selected tabs to last position:', error)
-      throw error
+    if (0 < plan.pinnedIds.length) {
+      await this.tabsMove(plan.pinnedIds, { index: plan.startIndex })
+    }
+    if (0 < plan.unpinnedIds.length) {
+      await this.tabsMove(plan.unpinnedIds, {
+        index: plan.startIndex + plan.pinnedIds.length,
+      })
     }
   }
 

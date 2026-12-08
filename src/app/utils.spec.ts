@@ -1,4 +1,7 @@
 import {
+  availableTabPositions,
+  LAST_TAB_POSITION,
+  planTabPositionMove,
   normalizeUrl,
   filterUniqueValues,
   hostnameOf,
@@ -140,6 +143,80 @@ describe('Utils', () => {
 
     it('should return an empty string for an unparseable URL', () => {
       expect(hostnameOf('not a url')).toBe('')
+    })
+  })
+
+  describe('availableTabPositions', () => {
+    it('should offer #1..#8 and last in a large window', () => {
+      expect(availableTabPositions(20, 1)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    })
+
+    it('should drop slots that would duplicate last', () => {
+      expect(availableTabPositions(5, 1)).toEqual([1, 2, 3, 4, 9])
+      expect(availableTabPositions(5, 3)).toEqual([1, 2, 9])
+    })
+
+    it('should offer only last when every tab moves', () => {
+      expect(availableTabPositions(3, 3)).toEqual([LAST_TAB_POSITION])
+    })
+  })
+
+  describe('planTabPositionMove', () => {
+    const tabs = (pinnedFlags: boolean[]) =>
+      pinnedFlags.map(
+        (pinned, i) => ({ id: i + 1, index: i, pinned }) as chrome.tabs.Tab,
+      )
+
+    it('should return null when no moving tab is in the window', () => {
+      expect(planTabPositionMove(tabs([false]), [9], 1)).toBeNull()
+    })
+
+    it('should ignore the order the window tabs come in', () => {
+      const shuffled = tabs([false, false, false]).reverse()
+
+      expect(planTabPositionMove(shuffled, [3], 1)?.startIndex).toBe(0)
+    })
+
+    it('should clamp a slot past the end to the last start', () => {
+      expect(
+        planTabPositionMove(tabs([false, false]), [1], 8)?.startIndex,
+      ).toBe(1)
+    })
+
+    it('should list pinned tabs before unpinned ones in the block', () => {
+      const plan = planTabPositionMove(tabs([true, false, false]), [1, 2], 9)
+
+      // Landing after an unpinned tab unpins the whole block.
+      expect(plan).toEqual({
+        startIndex: 1,
+        pinIds: [],
+        unpinIds: [1],
+        pinnedIds: [],
+        unpinnedIds: [1, 2],
+      })
+    })
+
+    it('should keep each state when the block lands on the boundary', () => {
+      const plan = planTabPositionMove(
+        tabs([true, true, false, false]),
+        [2, 3],
+        2,
+      )
+
+      expect(plan).toEqual({
+        startIndex: 1,
+        pinIds: [],
+        unpinIds: [],
+        pinnedIds: [2],
+        unpinnedIds: [3],
+      })
+    })
+
+    it('should keep a tab that is all-pinned window pinned at last', () => {
+      const plan = planTabPositionMove(tabs([true, true, true]), [1], 9)
+
+      expect(plan?.unpinIds).toEqual([])
+      expect(plan?.startIndex).toBe(2)
     })
   })
 })

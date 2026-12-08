@@ -100,19 +100,15 @@ export class BrowserActionsService {
       },
       {
         name: hasMultiSelection
-          ? `Move ${selectedTabsCount} tabs to first`
-          : 'Move current tab to first',
-        action: async () => {
-          await this.chromeService.moveSelectedTabsToFirst()
-        },
-      },
-      {
-        name: hasMultiSelection
-          ? `Move ${selectedTabsCount} tabs to last`
-          : 'Move current tab to last',
-        action: async () => {
-          await this.chromeService.moveSelectedTabsToLast()
-        },
+          ? `Move ${selectedTabsCount} tabs to position…`
+          : 'Move current tab to position…',
+        // Absorbs the old "move to first / last" actions, so those words still
+        // find it.
+        keywords: ['first', 'last', '#1', '#9', 'index', 'order'],
+        panel: 'move-tabs-to-position',
+        // `panel` short-circuits in AppComponent.onClickItem, which opens the
+        // position picker instead. This is never invoked.
+        action: async () => {},
       },
       {
         name: hasMultiSelection

@@ -5,7 +5,7 @@ import BookmarkTreeNode = chrome.bookmarks.BookmarkTreeNode
 /**
  * Sub-panels that a browser action can open instead of running immediately.
  */
-export type BrowserActionPanel = 'move-tabs-to-window'
+export type BrowserActionPanel = 'move-tabs-to-window' | 'move-tabs-to-position'
 
 /**
  * Represents a browser action that can be performed, e.g., "Open Settings".
@@ -20,11 +20,36 @@ export interface BrowserAction {
    * running `action` and closing the popup.
    */
   panel?: BrowserActionPanel
+  /**
+   * Extra words the fuzzy search matches on, for actions whose name does not
+   * contain the word people reach for (e.g. "first" for the position picker).
+   */
+  keywords?: string[]
 }
 
 /** Which stage of the command palette is currently on screen. */
 export type PaletteMode =
-  { readonly kind: 'search' } | { readonly kind: 'move'; readonly tabs: Tab[] }
+  | { readonly kind: 'search' }
+  | { readonly kind: 'move'; readonly tabs: Tab[] }
+  | { readonly kind: 'position'; readonly tabs: Tab[] }
+
+/**
+ * A row in the "move tabs to position" sub-panel. Positions follow Chrome's
+ * Ctrl/Cmd+1..9 shortcuts: 1..8 are absolute slots (pinned tabs included) and
+ * 9 is always the last tab.
+ */
+export interface PositionTarget {
+  /** 1..8 for that slot, or `LAST_TAB_POSITION` (9) for the last tab. */
+  readonly position: number
+  /** Title of the tab currently sitting in that slot. */
+  readonly tabTitle: string
+  /** Favicon of the tab currently sitting in that slot. Can be empty. */
+  readonly faviconUrl: string
+  /** True when the tab in that slot is one of the tabs being moved. */
+  readonly isMovingTab: boolean
+  /** Whether landing there pins or unpins the moved tabs, or neither. */
+  readonly pinChange: 'pin' | 'unpin' | null
+}
 
 /**
  * A destination shown in the "move tabs to another window" sub-panel.

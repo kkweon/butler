@@ -46,8 +46,6 @@ describe('BrowserActionsService', () => {
       'copyToClipboard',
       'toggleTabPin',
       'setTabsPinned',
-      'moveSelectedTabsToFirst',
-      'moveSelectedTabsToLast',
     ])
 
     TestBed.configureTestingModule({
@@ -69,7 +67,7 @@ describe('BrowserActionsService', () => {
       const actions = service.getBaseBrowserActions()
 
       expect(actions).toBeDefined()
-      expect(actions.length).toBe(13)
+      expect(actions.length).toBe(12)
       expect(actions.map((a) => a.name)).toEqual([
         'Close other tabs',
         'Close tabs to the right',
@@ -81,8 +79,7 @@ describe('BrowserActionsService', () => {
         'Sort tabs by domain',
         'Copy URL',
         'Close duplicate tabs',
-        'Move current tab to first',
-        'Move current tab to last',
+        'Move current tab to position…',
         'Move current tab to another window',
       ])
     })
@@ -107,7 +104,7 @@ describe('BrowserActionsService', () => {
       const actions = await service.getBrowserActions()
 
       expect(actions).toBeDefined()
-      expect(actions.length).toBe(14) // 13 base + 1 pin action
+      expect(actions.length).toBe(13) // 12 base + 1 pin action
       expect(actions[0].name).toBe('Pin the current tab')
     })
 
@@ -132,7 +129,7 @@ describe('BrowserActionsService', () => {
       const actions = await service.getBrowserActions()
 
       expect(actions).toBeDefined()
-      expect(actions.length).toBe(13) // Only base actions
+      expect(actions.length).toBe(12) // Only base actions
     })
 
     it('should label the selection-aware actions with the selected tab count', async () => {
@@ -159,8 +156,7 @@ describe('BrowserActionsService', () => {
         'Sort tabs by domain',
         'Copy 3 URLs',
         'Close duplicate tabs',
-        'Move 3 tabs to first',
-        'Move 3 tabs to last',
+        'Move 3 tabs to position…',
         'Move 3 tabs to another window',
       ])
     })
@@ -491,41 +487,24 @@ describe('BrowserActionsService', () => {
     })
   })
 
-  describe('Move current tab to first action', () => {
-    it('should call moveSelectedTabsToFirst on ChromeService', async () => {
-      const baseActions = service.getBaseBrowserActions()
-      const moveToFirstAction = baseActions.find(
-        (action) => action.name === 'Move current tab to first',
-      )
+  describe('Move current tab to position action', () => {
+    it('should open the position sub-panel instead of acting', () => {
+      const action = service
+        .getBaseBrowserActions()
+        .find((a) => a.name === 'Move current tab to position…')
 
-      expect(moveToFirstAction).toBeDefined()
-
-      mockChromeService.moveSelectedTabsToFirst.and.returnValue(
-        Promise.resolve(),
-      )
-
-      await moveToFirstAction!.action()
-
-      expect(mockChromeService.moveSelectedTabsToFirst).toHaveBeenCalled()
+      expect(action).toBeDefined()
+      expect(action!.panel).toBe('move-tabs-to-position')
     })
-  })
 
-  describe('Move current tab to last action', () => {
-    it('should call moveSelectedTabsToLast on ChromeService', async () => {
-      const baseActions = service.getBaseBrowserActions()
-      const moveToLastAction = baseActions.find(
-        (action) => action.name === 'Move current tab to last',
+    it('should still be found by the words of the actions it replaced', () => {
+      const action = service
+        .getBaseBrowserActions()
+        .find((a) => a.panel === 'move-tabs-to-position')
+
+      expect(action!.keywords).toEqual(
+        jasmine.arrayContaining(['first', 'last']),
       )
-
-      expect(moveToLastAction).toBeDefined()
-
-      mockChromeService.moveSelectedTabsToLast.and.returnValue(
-        Promise.resolve(),
-      )
-
-      await moveToLastAction!.action()
-
-      expect(mockChromeService.moveSelectedTabsToLast).toHaveBeenCalled()
     })
   })
 })
