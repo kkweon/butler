@@ -39,7 +39,7 @@ import {
   LAST_TAB_POSITION,
   planTabPositionMove,
 } from './utils'
-import { createFuseInstance } from './fuse-utils'
+import { createFuseInstance, searchAllWordsFirst } from './fuse-utils'
 import Tab = chrome.tabs.Tab
 import HistoryItem = chrome.history.HistoryItem
 import BookmarkTreeNode = chrome.bookmarks.BookmarkTreeNode
@@ -287,12 +287,11 @@ export class AppComponent implements OnInit {
             return browserActions // Return all actions if input is empty
           }
           // If input is not empty, then search
-          return createFuseInstance<BrowserAction>(browserActions, [
-            'name',
-            'keywords',
-          ])
-            .search(searchInputText)
-            .map((value) => value.item)
+          return searchAllWordsFirst<BrowserAction>(
+            browserActions,
+            ['name', 'keywords'],
+            searchInputText,
+          )
         } catch (error) {
           console.error('Failed to get browser actions:', error)
           return []
