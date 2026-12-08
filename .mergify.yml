@@ -1,6 +1,6 @@
 pull_request_rules:
   - name: Automatic merge
-    description: Merge when PR passes all branch protection and has label automerge
+    description: Merge every PR as soon as the build check passes
     conditions:
       - check-success=build
     actions:
