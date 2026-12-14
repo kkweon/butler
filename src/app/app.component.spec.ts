@@ -14,7 +14,6 @@ import { ChromeSharedOptionsService } from './chrome-shared-options.service'
 import { BrowserActionsService } from './browser-actions.service'
 import { normalizeUrl } from './utils'
 import { BrowserAction } from './models'
-import { createFuseInstance } from './fuse-utils'
 
 /**
  * Helper function to create mock Chrome tabs with only necessary properties
@@ -361,22 +360,34 @@ describe('AppComponent', () => {
       ])
     })
 
-    it('keeps every result plain fuzzy search found', async () => {
-      const actions = await mockBrowserActionsService.getBrowserActions()
-      for (const query of ['move tab', 'mvoe tab', 'clsoe tabs', 'tab']) {
-        const fuzzyNames = createFuseInstance<BrowserAction>(actions, [
-          'name',
-          'keywords',
-        ])
-          .search(query)
-          .map((result) => result.item.name)
-
-        const names = await searchActionNames(query)
-
-        expect([...names].sort())
+    it('shows no action for a site name such as "tesla"', async () => {
+      // Plain Fuse matched "Close duplica[te ta]b[s]", and as the first row it
+      // took Enter away from the Tesla tab below.
+      for (const query of ['tesla', 'gmail', 'cal', 'tesla car']) {
+        expect(await searchActionNames(query))
           .withContext(query)
-          .toEqual([...fuzzyNames].sort())
+          .toEqual([])
       }
+    })
+
+    it('still finds actions from a prefix or a one-letter typo', async () => {
+      const expectations: [string, string][] = [
+        ['dup', 'Close duplicate tabs'],
+        ['dupe', 'Close duplicate tabs'],
+        ['pinn', 'Pin the current tab'],
+        ['coyp', 'Copy URL'],
+        ['keybaord', 'Open Chrome keyboard shortcuts'],
+        ['first', 'Move current tab to position…'],
+      ]
+      for (const [query, name] of expectations) {
+        expect((await searchActionNames(query))[0])
+          .withContext(query)
+          .toBe(name)
+      }
+    })
+
+    it('drops weak matches next to a strong one', async () => {
+      expect(await searchActionNames('pin')).toEqual(['Pin the current tab'])
     })
 
     it('still tolerates typos', async () => {
