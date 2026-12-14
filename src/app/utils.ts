@@ -1,4 +1,9 @@
-import { SearchResult, BrowserAction } from './models'
+import {
+  SearchResult,
+  BrowserAction,
+  CombinedResults,
+  ResultGroup,
+} from './models'
 
 export function filterUniqueValues(results: SearchResult[]): SearchResult[] {
   const set = new Set()
@@ -15,6 +20,42 @@ export function isBrowserAction(
   result: SearchResult | BrowserAction,
 ): result is BrowserAction {
   return (result as BrowserAction).action !== undefined
+}
+
+/** The order of the result groups when no score tells them apart. */
+export const DEFAULT_RESULT_GROUP_ORDER: readonly ResultGroup[] = [
+  'actions',
+  'tabs',
+  'bookmarks',
+  'history',
+]
+
+/**
+ * Orders the result groups by their best match, so the row on top, which
+ * Enter picks, is the closest match of all: for "tesla" the Tesla tab
+ * (score 0.007) comes before "Close duplicate tabs" (0.77). Groups without a
+ * score, like history, follow the scored ones, and ties keep
+ * `DEFAULT_RESULT_GROUP_ORDER`.
+ * @param results The results of one query.
+ * @returns Every group, in display order.
+ */
+export function orderResultGroups(results: CombinedResults): ResultGroup[] {
+  const bestScore = (group: ResultGroup): number =>
+    Math.min(
+      ...results[group].map(
+        (result: SearchResult | BrowserAction) =>
+          result.score ?? Number.POSITIVE_INFINITY,
+      ),
+    )
+  const bestScores = new Map(
+    DEFAULT_RESULT_GROUP_ORDER.map((group) => [group, bestScore(group)]),
+  )
+  // Array.prototype.sort is stable, so equal scores keep the default order.
+  return [...DEFAULT_RESULT_GROUP_ORDER].sort((a, b) => {
+    const scoreA = bestScores.get(a)!
+    const scoreB = bestScores.get(b)!
+    return scoreA === scoreB ? 0 : scoreA < scoreB ? -1 : 1
+  })
 }
 
 /**

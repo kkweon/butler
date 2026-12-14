@@ -169,164 +169,205 @@
   } @else if (searchInput.value?.length > 0) {
     <div class="results-container" role="listbox" aria-label="Search results">
       @if (allResults$ | async; as results) {
-        <!-- Browser Actions Group -->
-        @if (results.actions.length > 0) {
-          <div class="result-group" role="group" aria-label="Actions">
-            <div class="result-group-header">
-              <mat-icon aria-hidden="true">settings</mat-icon>
-              ACTIONS ({{ results.actions.length }})
-            </div>
-            @for (
-              browserAction of results.actions;
-              track browserAction;
-              let i = $index
-            ) {
-              <button
-                class="result-item"
-                [class.selected]="selectedIndex === getActionIndex(i)"
-                [id]="'action-' + i"
-                role="option"
-                [attr.aria-selected]="selectedIndex === getActionIndex(i)"
-                (click)="
-                  handleResultItemClick(browserAction, getActionIndex(i))
-                "
-              >
-                <div class="result-icon">
-                  <mat-icon aria-hidden="true">bolt</mat-icon>
+        <!-- Groups follow their best match, so the top row is the closest. -->
+        @for (group of getResultGroupOrder(results); track group) {
+          @switch (group) {
+            @case ('actions') {
+              <!-- Browser Actions Group -->
+              @if (results.actions.length > 0) {
+                <div class="result-group" role="group" aria-label="Actions">
+                  <div class="result-group-header">
+                    <mat-icon aria-hidden="true">settings</mat-icon>
+                    ACTIONS ({{ results.actions.length }})
+                  </div>
+                  @for (
+                    browserAction of results.actions;
+                    track browserAction;
+                    let i = $index
+                  ) {
+                    <button
+                      class="result-item"
+                      [class.selected]="
+                        selectedIndex === getResultIndex('actions', i, results)
+                      "
+                      [id]="getResultRowId('actions', i)"
+                      role="option"
+                      [attr.aria-selected]="
+                        selectedIndex === getResultIndex('actions', i, results)
+                      "
+                      (click)="
+                        handleResultItemClick(
+                          browserAction,
+                          getResultIndex('actions', i, results)
+                        )
+                      "
+                    >
+                      <div class="result-icon">
+                        <mat-icon aria-hidden="true">bolt</mat-icon>
+                      </div>
+                      <div class="result-content">
+                        <div class="result-title">{{ browserAction.name }}</div>
+                      </div>
+                    </button>
+                  }
                 </div>
-                <div class="result-content">
-                  <div class="result-title">{{ browserAction.name }}</div>
-                </div>
-              </button>
+              }
             }
-          </div>
-        }
-        <!-- Tabs Group -->
-        @if (results.tabs.length > 0) {
-          <div class="result-group" role="group" aria-label="Open tabs">
-            <div class="result-group-header">
-              <mat-icon aria-hidden="true">tab</mat-icon>
-              TABS ({{ results.tabs.length }})
-            </div>
-            @for (
-              searchResult of results.tabs;
-              track searchResult;
-              let i = $index
-            ) {
-              <button
-                class="result-item"
-                [class.selected]="selectedIndex === getTabIndex(i, results)"
-                [id]="'tab-' + i"
-                role="option"
-                [attr.aria-selected]="selectedIndex === getTabIndex(i, results)"
-                (click)="
-                  handleResultItemClick(searchResult, getTabIndex(i, results))
-                "
-              >
-                <div class="result-icon">
-                  @if (searchResult.faviconUrl) {
-                    <img
-                      class="favicon"
-                      [src]="searchResult.faviconUrl"
-                      [alt]="'Favicon for ' + searchResult.name"
-                    />
-                  } @else {
+            @case ('tabs') {
+              <!-- Tabs Group -->
+              @if (results.tabs.length > 0) {
+                <div class="result-group" role="group" aria-label="Open tabs">
+                  <div class="result-group-header">
                     <mat-icon aria-hidden="true">tab</mat-icon>
+                    TABS ({{ results.tabs.length }})
+                  </div>
+                  @for (
+                    searchResult of results.tabs;
+                    track searchResult;
+                    let i = $index
+                  ) {
+                    <button
+                      class="result-item"
+                      [class.selected]="
+                        selectedIndex === getResultIndex('tabs', i, results)
+                      "
+                      [id]="getResultRowId('tabs', i)"
+                      role="option"
+                      [attr.aria-selected]="
+                        selectedIndex === getResultIndex('tabs', i, results)
+                      "
+                      (click)="
+                        handleResultItemClick(
+                          searchResult,
+                          getResultIndex('tabs', i, results)
+                        )
+                      "
+                    >
+                      <div class="result-icon">
+                        @if (searchResult.faviconUrl) {
+                          <img
+                            class="favicon"
+                            [src]="searchResult.faviconUrl"
+                            [alt]="'Favicon for ' + searchResult.name"
+                          />
+                        } @else {
+                          <mat-icon aria-hidden="true">tab</mat-icon>
+                        }
+                      </div>
+                      <div class="result-content">
+                        <div class="result-title">{{ searchResult.name }}</div>
+                        <div class="result-subtitle">
+                          {{ searchResult.url }}
+                        </div>
+                      </div>
+                    </button>
                   }
                 </div>
-                <div class="result-content">
-                  <div class="result-title">{{ searchResult.name }}</div>
-                  <div class="result-subtitle">{{ searchResult.url }}</div>
-                </div>
-              </button>
+              }
             }
-          </div>
-        }
-        <!-- Bookmarks Group -->
-        @if (results.bookmarks.length > 0) {
-          <div class="result-group" role="group" aria-label="Bookmarks">
-            <div class="result-group-header">
-              <mat-icon aria-hidden="true">bookmark</mat-icon>
-              BOOKMARKS ({{ results.bookmarks.length }})
-            </div>
-            @for (
-              searchResult of results.bookmarks;
-              track searchResult;
-              let i = $index
-            ) {
-              <button
-                class="result-item"
-                [class.selected]="
-                  selectedIndex === getBookmarkIndex(i, results)
-                "
-                [id]="'bookmark-' + i"
-                role="option"
-                [attr.aria-selected]="
-                  selectedIndex === getBookmarkIndex(i, results)
-                "
-                (click)="
-                  handleResultItemClick(
-                    searchResult,
-                    getBookmarkIndex(i, results)
-                  )
-                "
-              >
-                <div class="result-icon">
-                  @if (searchResult.faviconUrl) {
-                    <img
-                      class="favicon"
-                      [src]="searchResult.faviconUrl"
-                      [alt]="'Favicon for ' + searchResult.name"
-                    />
-                  } @else {
+            @case ('bookmarks') {
+              <!-- Bookmarks Group -->
+              @if (results.bookmarks.length > 0) {
+                <div class="result-group" role="group" aria-label="Bookmarks">
+                  <div class="result-group-header">
                     <mat-icon aria-hidden="true">bookmark</mat-icon>
+                    BOOKMARKS ({{ results.bookmarks.length }})
+                  </div>
+                  @for (
+                    searchResult of results.bookmarks;
+                    track searchResult;
+                    let i = $index
+                  ) {
+                    <button
+                      class="result-item"
+                      [class.selected]="
+                        selectedIndex ===
+                        getResultIndex('bookmarks', i, results)
+                      "
+                      [id]="getResultRowId('bookmarks', i)"
+                      role="option"
+                      [attr.aria-selected]="
+                        selectedIndex ===
+                        getResultIndex('bookmarks', i, results)
+                      "
+                      (click)="
+                        handleResultItemClick(
+                          searchResult,
+                          getResultIndex('bookmarks', i, results)
+                        )
+                      "
+                    >
+                      <div class="result-icon">
+                        @if (searchResult.faviconUrl) {
+                          <img
+                            class="favicon"
+                            [src]="searchResult.faviconUrl"
+                            [alt]="'Favicon for ' + searchResult.name"
+                          />
+                        } @else {
+                          <mat-icon aria-hidden="true">bookmark</mat-icon>
+                        }
+                      </div>
+                      <div class="result-content">
+                        <div class="result-title">{{ searchResult.name }}</div>
+                        <div class="result-subtitle">
+                          {{ searchResult.url }}
+                        </div>
+                      </div>
+                    </button>
                   }
                 </div>
-                <div class="result-content">
-                  <div class="result-title">{{ searchResult.name }}</div>
-                  <div class="result-subtitle">{{ searchResult.url }}</div>
-                </div>
-              </button>
+              }
             }
-          </div>
-        }
-        <!-- History Group -->
-        @if (results.history.length > 0) {
-          <div class="result-group" role="group" aria-label="Browser history">
-            <div class="result-group-header">
-              <mat-icon aria-hidden="true">history</mat-icon>
-              HISTORY ({{ results.history.length }})
-            </div>
-            @for (
-              searchResult of results.history;
-              track searchResult;
-              let i = $index
-            ) {
-              <button
-                class="result-item"
-                [class.selected]="selectedIndex === getHistoryIndex(i, results)"
-                [id]="'history-' + i"
-                role="option"
-                [attr.aria-selected]="
-                  selectedIndex === getHistoryIndex(i, results)
-                "
-                (click)="
-                  handleResultItemClick(
-                    searchResult,
-                    getHistoryIndex(i, results)
-                  )
-                "
-              >
-                <div class="result-icon">
-                  <mat-icon aria-hidden="true">history</mat-icon>
+            @case ('history') {
+              <!-- History Group -->
+              @if (results.history.length > 0) {
+                <div
+                  class="result-group"
+                  role="group"
+                  aria-label="Browser history"
+                >
+                  <div class="result-group-header">
+                    <mat-icon aria-hidden="true">history</mat-icon>
+                    HISTORY ({{ results.history.length }})
+                  </div>
+                  @for (
+                    searchResult of results.history;
+                    track searchResult;
+                    let i = $index
+                  ) {
+                    <button
+                      class="result-item"
+                      [class.selected]="
+                        selectedIndex === getResultIndex('history', i, results)
+                      "
+                      [id]="getResultRowId('history', i)"
+                      role="option"
+                      [attr.aria-selected]="
+                        selectedIndex === getResultIndex('history', i, results)
+                      "
+                      (click)="
+                        handleResultItemClick(
+                          searchResult,
+                          getResultIndex('history', i, results)
+                        )
+                      "
+                    >
+                      <div class="result-icon">
+                        <mat-icon aria-hidden="true">history</mat-icon>
+                      </div>
+                      <div class="result-content">
+                        <div class="result-title">{{ searchResult.name }}</div>
+                        <div class="result-subtitle">
+                          {{ searchResult.url }}
+                        </div>
+                      </div>
+                    </button>
+                  }
                 </div>
-                <div class="result-content">
-                  <div class="result-title">{{ searchResult.name }}</div>
-                  <div class="result-subtitle">{{ searchResult.url }}</div>
-                </div>
-              </button>
+              }
             }
-          </div>
+          }
         }
       }
       <!-- Loading State -->

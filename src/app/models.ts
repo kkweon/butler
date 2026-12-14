@@ -25,6 +25,11 @@ export interface BrowserAction {
    * contain the word people reach for (e.g. "first" for the position picker).
    */
   keywords?: string[]
+  /**
+   * Fuse score of the match against the query (0 is perfect, 1 no match), set
+   * by the search. Unset while the query is empty.
+   */
+  score?: number
 }
 
 /** Which stage of the command palette is currently on screen. */
@@ -91,11 +96,20 @@ export interface SearchResult {
   history?: HistoryItem
   /** Optional Chrome BookmarkTreeNode object if the result is a bookmark. */
   bookmark?: BookmarkTreeNode
+  /**
+   * Fuse score of the match against the query (0 is perfect, 1 no match).
+   * Unset when the result was not ranked by Fuse, like history, which Chrome
+   * orders itself.
+   */
+  score?: number
 }
 
 /**
  * Represents the combined set of results from all search categories (actions, tabs, bookmarks, history).
  */
+/** The groups of search results, by their key in `CombinedResults`. */
+export type ResultGroup = 'actions' | 'tabs' | 'bookmarks' | 'history'
+
 export interface CombinedResults {
   /** Array of browser actions matching the search query. */
   actions: BrowserAction[]

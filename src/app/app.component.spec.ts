@@ -14,6 +14,7 @@ import { ChromeSharedOptionsService } from './chrome-shared-options.service'
 import { BrowserActionsService } from './browser-actions.service'
 import { normalizeUrl } from './utils'
 import { BrowserAction } from './models'
+import { createFuseInstance } from './fuse-utils'
 
 /**
  * Helper function to create mock Chrome tabs with only necessary properties
@@ -360,40 +361,110 @@ describe('AppComponent', () => {
       ])
     })
 
-    it('shows no action for a site name such as "tesla"', async () => {
-      // Plain Fuse matched "Close duplica[te ta]b[s]", and as the first row it
-      // took Enter away from the Tesla tab below.
-      for (const query of ['tesla', 'gmail', 'cal', 'tesla car']) {
-        expect(await searchActionNames(query))
-          .withContext(query)
-          .toEqual([])
-      }
-    })
+    it('keeps every result plain fuzzy search found', async () => {
+      const actions = await mockBrowserActionsService.getBrowserActions()
+      for (const query of ['move tab', 'mvoe tab', 'clsoe tabs', 'tab']) {
+        const fuzzyNames = createFuseInstance<BrowserAction>(actions, [
+          'name',
+          'keywords',
+        ])
+          .search(query)
+          .map((result) => result.item.name)
 
-    it('still finds actions from a prefix or a one-letter typo', async () => {
-      const expectations: [string, string][] = [
-        ['dup', 'Close duplicate tabs'],
-        ['dupe', 'Close duplicate tabs'],
-        ['pinn', 'Pin the current tab'],
-        ['coyp', 'Copy URL'],
-        ['keybaord', 'Open Chrome keyboard shortcuts'],
-        ['first', 'Move current tab to position…'],
-      ]
-      for (const [query, name] of expectations) {
-        expect((await searchActionNames(query))[0])
-          .withContext(query)
-          .toBe(name)
-      }
-    })
+        const names = await searchActionNames(query)
 
-    it('drops weak matches next to a strong one', async () => {
-      expect(await searchActionNames('pin')).toEqual(['Pin the current tab'])
+        expect([...names].sort())
+          .withContext(query)
+          .toEqual([...fuzzyNames].sort())
+      }
     })
 
     it('still tolerates typos', async () => {
       expect(await searchActionNames('clsoe tabs to the rigth')).toContain(
         'Close tabs to the right',
       )
+    })
+  })
+
+  describe('Result group order', () => {
+    const teslaTab = createMockTab({
+      id: 7,
+      title: 'Design Your Cybertruck | Tesla',
+      url: 'https://www.tesla.com/cybertruck/design#overview',
+    })
+
+    /**
+     * Types `query` and waits until the actions and tabs streams have both
+     * answered it (or a few ticks pass), then renders.
+     */
+    async function search(query: string): Promise<void> {
+      // The result streams subscribe to the input once the options load.
+      await fixture.whenStable()
+      await new Promise((resolve) => setTimeout(resolve))
+      component.searchInput.setValue(query)
+      fixture.changeDetectorRef.markForCheck()
+      fixture.detectChanges()
+      for (let tick = 0; tick < 50; tick++) {
+        const results = component['latestResults']
+        if (results && 0 < results.actions.length && 0 < results.tabs.length) {
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve))
+      }
+      fixture.changeDetectorRef.markForCheck()
+      fixture.detectChanges()
+    }
+
+    function renderedGroupLabels(): string[] {
+      return Array.from(
+        fixture.nativeElement.querySelectorAll('.result-group'),
+        (group: Element) => group.getAttribute('aria-label') ?? '',
+      )
+    }
+
+    beforeEach(() => {
+      mockChromeService.tabsQuery.and.returnValue(Promise.resolve([teslaTab]))
+    })
+
+    it('puts the Tesla tab above a weak action match for "tesla"', async () => {
+      await search('tesla')
+
+      const results = component['latestResults']!
+      // The fuzzy action match stays listed, just below the closer tab.
+      expect(results.actions.map((action) => action.name)).toEqual([
+        'Close duplicate tabs',
+      ])
+      expect(renderedGroupLabels()).toEqual(['Open tabs', 'Actions'])
+      expect(component.selectedIndex).toBe(0)
+      expect(component.getActiveDescendantId(results)).toBe('tab-0')
+    })
+
+    it('opens the Tesla tab, not the action, on Enter', async () => {
+      await search('tesla')
+      const onClickItem = spyOn(component, 'onClickItem')
+
+      component.onKeyDown(new KeyboardEvent('keydown', { key: 'Enter' }))
+
+      expect(onClickItem).toHaveBeenCalledOnceWith(
+        jasmine.objectContaining({ tab: teslaTab }),
+      )
+    })
+
+    it('keeps actions on top when they match best', async () => {
+      await search('dup')
+
+      expect(renderedGroupLabels()[0]).toBe('Actions')
+      expect(component.getActiveDescendantId(component['latestResults']!)).toBe(
+        'action-0',
+      )
+    })
+
+    it('numbers rows across groups in display order', async () => {
+      await search('tesla')
+      const results = component['latestResults']!
+
+      expect(component.getResultIndex('tabs', 0, results)).toBe(0)
+      expect(component.getResultIndex('actions', 0, results)).toBe(1)
     })
   })
 

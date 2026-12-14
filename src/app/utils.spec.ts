@@ -6,10 +6,79 @@ import {
   filterUniqueValues,
   hostnameOf,
   isBrowserAction,
+  orderResultGroups,
 } from './utils'
-import { SearchResult, BrowserAction } from './models'
+import { SearchResult, BrowserAction, CombinedResults } from './models'
 
 describe('Utils', () => {
+  describe('orderResultGroups', () => {
+    const action = (score?: number): BrowserAction => ({
+      name: 'Action',
+      action: async () => {},
+      score,
+    })
+    const result = (score?: number): SearchResult => ({
+      name: 'Result',
+      url: 'https://example.com',
+      faviconUrl: '',
+      score,
+    })
+    const results = (
+      overrides: Partial<CombinedResults> = {},
+    ): CombinedResults => ({
+      actions: [],
+      tabs: [],
+      bookmarks: [],
+      history: [],
+      ...overrides,
+    })
+
+    it('keeps the default order without scores', () => {
+      expect(
+        orderResultGroups(
+          results({
+            actions: [action()],
+            tabs: [result()],
+            bookmarks: [result()],
+            history: [result()],
+          }),
+        ),
+      ).toEqual(['actions', 'tabs', 'bookmarks', 'history'])
+    })
+
+    it('puts the group with the best match first', () => {
+      expect(
+        orderResultGroups(
+          results({
+            actions: [action(0.77)],
+            tabs: [result(0.5), result(0.007)],
+            bookmarks: [result(0.2)],
+          }),
+        ),
+      ).toEqual(['tabs', 'bookmarks', 'actions', 'history'])
+    })
+
+    it('keeps the default order on a tie', () => {
+      expect(
+        orderResultGroups(
+          results({ actions: [action(0.1)], tabs: [result(0.1)] }),
+        ).slice(0, 2),
+      ).toEqual(['actions', 'tabs'])
+    })
+
+    it('puts unscored history after every scored group', () => {
+      expect(
+        orderResultGroups(
+          results({ history: [result()], bookmarks: [result(0.9)] }),
+        ).indexOf('history'),
+      ).toBeGreaterThan(
+        orderResultGroups(
+          results({ history: [result()], bookmarks: [result(0.9)] }),
+        ).indexOf('bookmarks'),
+      )
+    })
+  })
+
   describe('normalizeUrl', () => {
     it('should remove query strings from URL', () => {
       const url = 'https://example.com/path?q=search&tab=1'

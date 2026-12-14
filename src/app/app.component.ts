@@ -28,6 +28,7 @@ import {
   SearchResult,
   CombinedResults,
   MoveTarget,
+  ResultGroup,
   PaletteMode,
   PositionTarget,
 } from './models'
@@ -36,6 +37,7 @@ import {
   filterUniqueValues,
   hostnameOf,
   isBrowserAction,
+  orderResultGroups,
   LAST_TAB_POSITION,
   planTabPositionMove,
 } from './utils'
@@ -53,6 +55,14 @@ const NEW_WINDOW_TARGET: MoveTarget = {
   faviconUrl: '',
   tabTitles: [],
   tabUrls: [],
+}
+
+/** Prefix of each result row's element id, followed by its index in the group. */
+const RESULT_ROW_ID_PREFIXES: Record<ResultGroup, string> = {
+  actions: 'action',
+  tabs: 'tab',
+  bookmarks: 'bookmark',
+  history: 'history',
 }
 
 @Component({
@@ -83,6 +93,10 @@ export class AppComponent implements OnInit {
 
   isSearchingHistory = false
   private latestResults: CombinedResults | null = null
+  private readonly resultGroupOrderCache = new WeakMap<
+    CombinedResults,
+    ResultGroup[]
+  >()
   private selectedIndexSubject = new BehaviorSubject<number>(0)
   selectedIndex$ = this.selectedIndexSubject.asObservable()
 
@@ -291,7 +305,7 @@ export class AppComponent implements OnInit {
             browserActions,
             ['name', 'keywords'],
             searchInputText,
-          )
+          ).map(({ item, score }) => ({ ...item, score }))
         } catch (error) {
           console.error('Failed to get browser actions:', error)
           return []
@@ -324,11 +338,12 @@ export class AppComponent implements OnInit {
             const fuse = createFuseInstance<Tab>(tabs, ['title', 'url'])
             const searchResults = fuse.search(searchInputText || '') // Ensure text is not null
 
-            return searchResults.map(({ item: tab }) => ({
+            return searchResults.map(({ item: tab, score }) => ({
               faviconUrl: tab.favIconUrl,
               name: tab.title,
               url: tab.url,
               tab,
+              score,
             }))
           })
           .catch((error) => {
@@ -417,12 +432,13 @@ export class AppComponent implements OnInit {
 
             return fuse
               .search(searchInputText || '')
-              .map(({ item: bookmark }) => ({
+              .map(({ item: bookmark, score }) => ({
                 // Ensure text is not null for Fuse
                 faviconUrl: `chrome://favicon/${bookmark.url}`,
                 name: bookmark.title,
                 url: bookmark.url,
                 bookmark,
+                score,
               }))
           })
           .catch((error) => {
@@ -574,51 +590,62 @@ export class AppComponent implements OnInit {
     return targets.length === 0 ? null : `move-target-${this.moveSelectedIndex}`
   }
 
-  // Index calculation for result selection (now using observables)
-  getActionIndex(actionIndex: number): number {
-    return actionIndex
+  /**
+   * Display order of the result groups, best match first. Cached per results
+   * object, since the template asks for it on every row.
+   */
+  getResultGroupOrder(results: CombinedResults): ResultGroup[] {
+    let order = this.resultGroupOrderCache.get(results)
+    if (!order) {
+      order = orderResultGroups(results)
+      this.resultGroupOrderCache.set(results, order)
+    }
+    return order
   }
 
-  getTabIndex(tabIndex: number, allResults: CombinedResults): number {
-    return allResults.actions.length + tabIndex
+  /**
+   * The flat index used for keyboard selection of a group's row: rows count
+   * across every group, in display order.
+   */
+  getResultIndex(
+    group: ResultGroup,
+    indexInGroup: number,
+    results: CombinedResults,
+  ): number {
+    let offset = 0
+    for (const current of this.getResultGroupOrder(results)) {
+      if (current === group) {
+        break
+      }
+      offset += results[current].length
+    }
+    return offset + indexInGroup
   }
 
-  getBookmarkIndex(bookmarkIndex: number, allResults: CombinedResults): number {
-    return allResults.actions.length + allResults.tabs.length + bookmarkIndex
-  }
-
-  getHistoryIndex(historyIndex: number, allResults: CombinedResults): number {
-    return (
-      allResults.actions.length +
-      allResults.tabs.length +
-      allResults.bookmarks.length +
-      historyIndex
-    )
+  /** Element id of a group's row, for aria-activedescendant and scrolling. */
+  getResultRowId(group: ResultGroup, indexInGroup: number): string {
+    return `${RESULT_ROW_ID_PREFIXES[group]}-${indexInGroup}`
   }
 
   getActiveDescendantId(allResults: CombinedResults): string | null {
-    const totalResults =
-      allResults.actions.length +
-      allResults.tabs.length +
-      allResults.bookmarks.length +
-      allResults.history.length
-    if (totalResults === 0) {
-      return null
-    }
+    const row = this.resultAt(this.selectedIndex, allResults)
+    return row ? this.getResultRowId(row.group, row.indexInGroup) : null
+  }
 
-    const actionsCount = allResults.actions.length
-    const tabsCount = allResults.tabs.length
-    const bookmarksCount = allResults.bookmarks.length
-
-    if (this.selectedIndex < actionsCount) {
-      return `action-${this.selectedIndex}`
-    } else if (this.selectedIndex < actionsCount + tabsCount) {
-      return `tab-${this.selectedIndex - actionsCount}`
-    } else if (this.selectedIndex < actionsCount + tabsCount + bookmarksCount) {
-      return `bookmark-${this.selectedIndex - actionsCount - tabsCount}`
-    } else {
-      return `history-${this.selectedIndex - actionsCount - tabsCount - bookmarksCount}`
+  /** The group and row at a flat index, or null when it is out of range. */
+  private resultAt(
+    index: number,
+    results: CombinedResults,
+  ): { group: ResultGroup; indexInGroup: number } | null {
+    let offset = 0
+    for (const group of this.getResultGroupOrder(results)) {
+      const count = results[group].length
+      if (index < offset + count) {
+        return { group, indexInGroup: index - offset }
+      }
+      offset += count
     }
+    return null
   }
 
   @HostListener('keydown', ['$event'])
@@ -985,38 +1012,10 @@ export class AppComponent implements OnInit {
       return
     }
 
-    const actionsCount = currentLatestResults.actions.length
-    const tabsCount = currentLatestResults.tabs.length
-    const bookmarksCount = currentLatestResults.bookmarks.length
-
-    if (this.selectedIndex < actionsCount) {
-      // Select from actions
-      const action = currentLatestResults.actions[this.selectedIndex]
-      if (action) {
-        this.onClickItem(action)
-      }
-    } else if (this.selectedIndex < actionsCount + tabsCount) {
-      // Select from tabs
-      const tabIndex = this.selectedIndex - actionsCount
-      const tab = currentLatestResults.tabs[tabIndex]
-      if (tab) {
-        this.onClickItem(tab)
-      }
-    } else if (this.selectedIndex < actionsCount + tabsCount + bookmarksCount) {
-      // Select from bookmarks
-      const bookmarkIndex = this.selectedIndex - actionsCount - tabsCount
-      const bookmark = currentLatestResults.bookmarks[bookmarkIndex]
-      if (bookmark) {
-        this.onClickItem(bookmark)
-      }
-    } else {
-      // Select from history
-      const historyIndex =
-        this.selectedIndex - actionsCount - tabsCount - bookmarksCount
-      const history = currentLatestResults.history[historyIndex]
-      if (history) {
-        this.onClickItem(history)
-      }
+    const row = this.resultAt(this.selectedIndex, currentLatestResults)
+    const item = row && currentLatestResults[row.group][row.indexInGroup]
+    if (item) {
+      this.onClickItem(item)
     }
   }
 
